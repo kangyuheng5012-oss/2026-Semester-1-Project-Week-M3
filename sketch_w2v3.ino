@@ -1,0 +1,185 @@
+#include <LiquidCrystal.h>
+
+// LCD keypad shield pins
+LiquidCrystal lcd(8, 9, 4, 5, 6, 7);  // RS, E, D4, D5, D6, D7
+
+// L298N motor driver pins (chosen to avoid the pins the shield uses)
+const int ENA = 3;
+const int IN1 = A1;    // Right motor direction
+const int IN2 = A3;
+const int ENB = 11;
+const int IN3 = A4;   // Left motor direction
+const int IN4 = A2;
+
+// IR sensors
+const int SENSOR_LEFT  = 13;
+const int SENSOR_RIGHT = 12;
+const bool LINE_IS_HIGH1 = true;   // set to false if the car steers away from the line
+const bool LINE_IS_HIGH2= false
+
+// Encoder
+const int ENCODER_PIN = 2;               // must be pin 2 or 3 (interrupt pins)
+const int TICKS_PER_REV = 775;
+const float WHEEL_DIAMETER_CM = 6.5;     // MEASURE YOUR WHEEL and change this
+volatile unsigned long ticks = 0;
+
+const int MOTOR_SPEED = 150;
+
+bool running = false;
+bool Emer_stop = false;
+unsigned long lastLcd = 0;
+
+void setup() {
+  pinMode(ENA, OUTPUT);
+  pinMode(ENB, OUTPUT);
+  pinMode(IN1, OUTPUT);
+  pinMode(IN2, OUTPUT);
+  pinMode(IN3, OUTPUT);
+  pinMode(IN4, OUTPUT);
+  pinMode(SENSOR_LEFT, INPUT);
+  pinMode(SENSOR_RIGHT, INPUT);
+  pinMode(ENCODER_PIN, INPUT);
+  attachInterrupt(digitalPinToInterrupt(ENCODER_PIN), countTick, RISING);
+  stopCar();
+
+  lcd.begin(16, 2);
+  lcd.print("Press SELECT");
+}
+
+
+bool selectPressed() {
+  int v = analogRead(A0);
+  return (v > 600 && v < 900);
+}
+
+void waitRelease() {
+  while (selectPressed()) { }   // wait until the button is let go
+  delay(50);
+}
+
+void rightMotor(int dir) {   // 1 = forward, 0 = stop
+  if (dir != 0) {
+    digitalWrite(IN1, HIGH);
+  }
+else {
+   digitalWrite(IN1, LOW);
+}
+digitalWrite(IN2, LOW);
+}
+
+void leftMotor(int dir) {
+  if (dir != 0) {
+    digitalWrite(IN4, HIGH);
+  }
+else {
+   digitalWrite(IN4, LOW);
+}
+digitalWrite(IN3, LOW);
+}
+
+void forward() { 
+  leftMotor(1); 
+  rightMotor(1); 
+  analogWrite(ENA, 100);
+  analogWrite(ENB, 100);
+  }
+
+void turnLeft() { 
+  leftMotor(1);
+  rightMotor(0);
+  analogWrite(ENA, 0);
+  analogWrite(ENB, MOTOR_SPEED);
+   }   // right wheel pushes, car turns left
+
+void turnRight(){
+   leftMotor(0); 
+   rightMotor(1); 
+   analogWrite(ENA, MOTOR_SPEED);
+  analogWrite(ENB, 0);
+   }
+
+void stopCar() { 
+  leftMotor(0); 
+  rightMotor(0); 
+  analogWrite(ENA, 0);
+  analogWrite(ENB, 0);
+  }
+
+bool onLine1(int pin) {
+  bool high = digitalRead(pin) == HIGH;
+  return LINE_IS_HIGH ? high : !high;
+}
+
+bool onLine2(int pin){
+  bool high = digitalRead(pin) == HIGH;
+  return LINE_IS_HIGH2 ? high : !high;
+}
+void countTick() {
+  ticks++;
+}
+
+float distanceCm() {
+  noInterrupts();
+  unsigned long t = ticks;      // copy safely, since the interrupt changes it
+  interrupts();
+  return (float)(t / TICKS_PER_REV) * PI * WHEEL_DIAMETER_CM;
+}
+
+void startRun() {
+  if (!Emer_stop) {             // fresh run: distance starts from 0
+    noInterrupts();
+    ticks = 0;
+    interrupts();
+  }
+  Emer_stop = false;
+  running = true;
+  lcd.clear();
+}
+
+void loop() {
+  if (!running) {
+    if (selectPressed()) {
+      waitRelease();
+      startRun();
+    }
+    return;
+  }
+
+  // SELECT while running = emergency stop (distance is kept)
+  if (selectPressed()) {
+    waitRelease();
+    stopCar();
+    Emer_stop = true;
+    running = false;
+    lcd.setCursor(0, 1);
+    lcd.print("Emergency Stop  ");
+    return;
+  }
+
+  // Show distance every 200 ms
+  if (millis() - lastLcd >= 200) {
+    lastLcd = millis();
+    lcd.setCursor(0, 0);
+    lcd.print("Dist: ");
+    lcd.print(distanceCm(), 1);
+    lcd.print(" cm   ");
+  }
+
+  bool left  = onLine1(SENSOR_LEFT);
+  bool right = onLine2(SENSOR_RIGHT);
+
+  lcd.setCursor(0, 1);
+  if (!left && !right) {
+    forward();
+    lcd.print("Forward         ");
+  } else if (left && !right) {
+    turnLeft();
+    lcd.print("Turn left       ");
+  } else if (!left && right) {
+    turnRight();
+    lcd.print("Turn right      ");
+  } else {
+    stopCar();
+    lcd.print("Stop            ");
+  }
+}
